@@ -8,10 +8,10 @@ Parameters:
     NoEcho: true
     MinLength: 8
     Description: Shared code coordinators use to add needs and update pledge status
-  AllowedOrigin:
-    Type: String
+  AllowedOrigins:
+    Type: CommaDelimitedList
     Default: "*"
-    Description: Frontend origin allowed by CORS (set to the Amplify URL after the first deploy)
+    Description: Comma-separated frontend origins allowed by CORS (the Amplify URL, plus local dev if wanted)
 
 Globals:
   Function:
@@ -54,8 +54,7 @@ Resources:
         ThrottlingBurstLimit: 100
         ThrottlingRateLimit: 50
       CorsConfiguration:
-        AllowOrigins:
-          - !Ref AllowedOrigin
+        AllowOrigins: !Ref AllowedOrigins
         AllowMethods: [GET, POST, OPTIONS]
         AllowHeaders: [content-type, idempotency-key, x-coordinator-code]
         MaxAge: 600

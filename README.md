@@ -95,7 +95,11 @@ sam deploy --guided      # asks for a CoordinatorCode, prints the ApiUrl
 node scripts/pledge-race.mjs <ApiUrl> <needId> 100
 ```
 
-For the frontend, connect `frontend/` to Amplify with `VITE_API_URL` set to the API URL. Then deploy again with `AllowedOrigin` set to the Amplify URL.
+The frontend runs on Amplify Hosting. I build it with `VITE_API_URL` set to the API URL and upload `frontend/dist` as a manual deploy. Then I deploy the API again with `AllowedOrigins` set to the Amplify URL, so browsers on other sites can't call it.
+
+Live: https://main.d3loomiur0pm2u.amplifyapp.com
+
+When I first ran the race against real DynamoDB, two things showed up that never happened locally. Some transactions came back as `TransactionConflict`, because many donors were hitting the same need at the same moment. The store now retries those, which is safe since the stock check runs again on every try. And a new AWS account can only run 10 Lambdas at once, so the rest got 503s. Clients retry those with the same idempotency key. In the end, 100 donors raced for 25 units and exactly 25 got through.
 
 ## AI tools
 

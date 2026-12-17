@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ThreadLocalRandom;
 
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
@@ -34,6 +35,8 @@ import software.amazon.awssdk.services.dynamodb.model.Update;
 public final class DynamoStore implements Store {
 
     private static final String CONDITIONAL_CHECK_FAILED = "ConditionalCheckFailed";
+    private static final String TRANSACTION_CONFLICT = "TransactionConflict";
+    private static final int MAX_ATTEMPTS = 8;
 
     private final DynamoDbClient db;
     private final String needsTable;
@@ -122,11 +125,9 @@ public final class DynamoStore implements Store {
                 .conditionExpression("attribute_not_exists(pledgeId)")
                 .build();
         try {
-            db.transactWriteItems(TransactWriteItemsRequest.builder()
-                    .transactItems(
-                            TransactWriteItem.builder().update(takeItems).build(),
-                            TransactWriteItem.builder().put(putPledge).build())
-                    .build());
+            transact(List.of(
+                    TransactWriteItem.builder().update(takeItems).build(),
+                    TransactWriteItem.builder().put(putPledge).build()));
             return new PledgeResult.Created(pledge);
         } catch (TransactionCanceledException e) {
             List<CancellationReason> reasons = e.cancellationReasons();
@@ -141,7 +142,7 @@ public final class DynamoStore implements Store {
                         .<PledgeResult>map(need -> new PledgeResult.NotEnough(need.remaining()))
                         .orElseGet(PledgeResult.NoSuchNeed::new);
             }
-            throw e; // e.g. TransactionConflict: the caller may retry with the same key
+            throw e; // still conflicting after every retry: the caller may retry with the same key
         }
     }
 
@@ -165,7 +166,7 @@ public final class DynamoStore implements Store {
                     .build());
         }
         try {
-            db.transactWriteItems(TransactWriteItemsRequest.builder().transactItems(writes).build());
+            transact(writes);
             return true;
         } catch (TransactionCanceledException e) {
             if (failed(e.cancellationReasons(), 0)) {
@@ -184,6 +185,52 @@ public final class DynamoStore implements Store {
                 .expressionAttributeNames(Map.of("#a", attribute))
                 .expressionAttributeValues(Map.of(":q", n(amount)))
                 .build();
+    }
+
+    /**
+     * Runs a transaction, retrying while DynamoDB cancels it only because another transaction was
+     * touching the same need at that moment (TransactionConflict). That happens a lot when many donors
+     * pledge to one need at once. Retrying is safe: the conditions are checked again on every attempt,
+     * and the pledge id stops a retry from pledging twice.
+     */
+    private void transact(List<TransactWriteItem> writes) {
+        var request = TransactWriteItemsRequest.builder().transactItems(writes).build();
+        for (int attempt = 1; ; attempt++) {
+            try {
+                db.transactWriteItems(request);
+                return;
+            } catch (TransactionCanceledException e) {
+                if (attempt >= MAX_ATTEMPTS || !onlyConflicts(e.cancellationReasons())) {
+                    throw e;
+                }
+                sleep(ThreadLocalRandom.current().nextLong(10, 25L * attempt));
+            }
+        }
+    }
+
+    private static boolean onlyConflicts(List<CancellationReason> reasons) {
+        if (reasons == null || reasons.isEmpty()) {
+            return false;
+        }
+        boolean conflict = false;
+        for (CancellationReason reason : reasons) {
+            String code = reason.code();
+            if (TRANSACTION_CONFLICT.equals(code)) {
+                conflict = true;
+            } else if (code != null && !"None".equals(code)) {
+                return false;
+            }
+        }
+        return conflict;
+    }
+
+    private static void sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     private static boolean failed(List<CancellationReason> reasons, int index) {

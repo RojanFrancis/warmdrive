@@ -114,10 +114,31 @@ class DynamoStoreTest {
     }
 
     @Test
-    void transactionConflictIsNotSwallowed() {
+    void transactionConflictIsRetriedUntilItGoesThrough() {
+        var store = storeAnswering(req -> calls.size() < 3
+                ? cancelled("TransactionConflict", "None")
+                : TransactWriteItemsResponse.builder().build());
+
+        assertInstanceOf(PledgeResult.Created.class, store.pledge("n1", "key-00000001", "Asha", 1, 5L));
+        assertEquals(3, calls.size());
+    }
+
+    @Test
+    void conflictThatNeverClearsIsNotSwallowed() {
         var store = storeAnswering(req -> cancelled("TransactionConflict", "None"));
 
         assertThrows(TransactionCanceledException.class, () -> store.pledge("n1", "key-00000001", "Asha", 1, 5L));
+        assertEquals(8, calls.size());
+    }
+
+    @Test
+    void conditionFailureIsNotRetried() {
+        var store = storeAnswering(req -> req instanceof GetItemRequest
+                ? GetItemResponse.builder().item(needItem(0)).build()
+                : cancelled("ConditionalCheckFailed", "None"));
+
+        assertEquals(new PledgeResult.NotEnough(0), store.pledge("n1", "key-00000001", "Asha", 1, 5L));
+        assertEquals(2, calls.size()); // one transaction, one read of what is left
     }
 
     @Test

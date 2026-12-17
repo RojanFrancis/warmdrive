@@ -1,0 +1,101 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: WarmDrive - winter clothing and blanket donation matcher (API + DynamoDB)
+
+Parameters:
+  CoordinatorCode:
+    Type: String
+    NoEcho: true
+    MinLength: 8
+    Description: Shared code coordinators use to add needs and update pledge status
+  AllowedOrigin:
+    Type: String
+    Default: "*"
+    Description: Frontend origin allowed by CORS (set to the Amplify URL after the first deploy)
+
+Globals:
+  Function:
+    Runtime: java21
+    Architectures: [arm64]
+    MemorySize: 1024
+    Timeout: 15
+
+Resources:
+  NeedsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+
+  PledgesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: needId
+          AttributeType: S
+        - AttributeName: pledgeId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: needId
+          KeyType: HASH
+        - AttributeName: pledgeId
+          KeyType: RANGE
+
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 100
+        ThrottlingRateLimit: 50
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref AllowedOrigin
+        AllowMethods: [GET, POST, OPTIONS]
+        AllowHeaders: [content-type, idempotency-key, x-coordinator-code]
+        MaxAge: 600
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend
+      Handler: app.warmdrive.ApiHandler::handleRequest
+      AutoPublishAlias: live
+      SnapStart:
+        ApplyOn: PublishedVersions
+      Environment:
+        Variables:
+          NEEDS_TABLE: !Ref NeedsTable
+          PLEDGES_TABLE: !Ref PledgesTable
+          COORDINATOR_CODE: !Ref CoordinatorCode
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref NeedsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref PledgesTable
+      Events:
+        ListNeeds:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /needs }
+        GetNeed:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /needs/{needId} }
+        CreateNeed:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /needs }
+        Pledge:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /needs/{needId}/pledges }
+        AdvancePledge:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /needs/{needId}/pledges/{pledgeId}/status }
+
+Outputs:
+  ApiUrl:
+    Description: Base URL of the WarmDrive API
+    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"

@@ -1,11 +1,20 @@
 const BASE = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8787').replace(/\/$/, '')
 
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms))
+
 async function request(path, { method = 'GET', body, headers = {} } = {}) {
-  const res = await fetch(BASE + path, {
-    method,
-    headers: { 'content-type': 'application/json', ...headers },
-    body: body ? JSON.stringify(body) : undefined,
-  })
+  let res
+  // 429/503 mean the server was too busy to run the request at all, so trying again is safe.
+  // A pledge keeps its idempotency key across tries, so it can never be counted twice.
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    res = await fetch(BASE + path, {
+      method,
+      headers: { 'content-type': 'application/json', ...headers },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    if (res.status !== 429 && res.status !== 503) break
+    await sleep(300 * attempt + Math.random() * 300)
+  }
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     const err = new Error(data.error || `Request failed (${res.status})`)

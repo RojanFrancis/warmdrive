@@ -81,19 +81,19 @@ Resources:
       Events:
         ListNeeds:
           Type: HttpApi
-          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /needs }
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: "/needs" }
         GetNeed:
           Type: HttpApi
-          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /needs/{needId} }
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: "/needs/{needId}" }
         CreateNeed:
           Type: HttpApi
-          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /needs }
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: "/needs" }
         Pledge:
           Type: HttpApi
-          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /needs/{needId}/pledges }
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: "/needs/{needId}/pledges" }
         AdvancePledge:
           Type: HttpApi
-          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /needs/{needId}/pledges/{pledgeId}/status }
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: "/needs/{needId}/pledges/{pledgeId}/status" }
 
 Outputs:
   ApiUrl:
